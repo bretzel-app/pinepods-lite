@@ -26,6 +26,7 @@ import {
 } from '../lib/episodeActions';
 import AdStatus from './AdStatus';
 import { useBackDismiss } from '../lib/useBackDismiss';
+import { rememberScrollAnchor, scrollAnchorProps } from '../lib/scrollRestore';
 import {
   CheckIcon,
   DownloadIcon,
@@ -61,6 +62,7 @@ export default function EpisodeRow({ episode, hidePodcast, onChanged, queue }: P
   const [downloading, setDownloading] = useState(false);
   const [localSeconds, setLocalSeconds] = useState<number | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const rowRef = useRef<HTMLDivElement>(null);
   const { openWithHistory: openSheet, close: closeSheet } = useBackDismiss(sheetOpen, setSheetOpen);
 
   useEffect(() => setSaved(episode.saved), [episode.saved]);
@@ -181,6 +183,8 @@ export default function EpisodeRow({ episode, hidePodcast, onChanged, queue }: P
     if (guardLongPress()) return;
     // Prime the cache so the detail page renders offline / on hard refresh.
     void cacheSet(account.id, `episode:${episode.episodeid}`, episode);
+    // Back lands on this row, even if the list loads in late.
+    rememberScrollAnchor(rowRef.current);
     navigate(`/episodes/${episode.episodeid}`, { state: { episode } });
   };
 
@@ -229,7 +233,10 @@ export default function EpisodeRow({ episode, hidePodcast, onChanged, queue }: P
   return (
     <>
       <div
+        ref={rowRef}
         className="episode-row"
+        // The list's name too: an episode can be in two lists on one page.
+        {...scrollAnchorProps(`${queue?.source ?? ''}#${episode.episodeid}`)}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={clearPressTimer}
