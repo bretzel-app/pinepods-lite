@@ -7,13 +7,23 @@ vi.mock('./api', () => ({
   saveEpisode: vi.fn(async () => {}),
   getEpisodeMetadata: vi.fn(),
   requestServerDownload: vi.fn(async () => {}),
+  resetEpisodeProgress: vi.fn(),
 }));
-vi.mock('./db', () => ({ cacheSet: vi.fn() }));
+vi.mock('./db', () => ({ cacheSet: vi.fn(), putLocalPosition: vi.fn(async () => {}) }));
 vi.mock('./downloads', () => ({ removeDownloadedEpisode: vi.fn() }));
 vi.mock('./sync', () => ({ runOrQueue: vi.fn() }));
 
 import { getEpisodeMetadata, requestServerDownload, saveEpisode } from './api';
-import { starEpisode } from './episodeActions';
+import { putLocalPosition } from './db';
+import { runOrQueue } from './sync';
+import {
+  knownCompleted,
+  resetProgress,
+  starEpisode,
+  subscribeProgressReset,
+  withKnownProgress,
+} from './episodeActions';
+import type { Episode } from './types';
 
 const account = { id: 'a' } as Account;
 const meta = vi.mocked(getEpisodeMetadata);
@@ -53,5 +63,43 @@ describe('starEpisode', () => {
     vi.mocked(saveEpisode).mockRejectedValueOnce(new Error('offline'));
     await expect(starEpisode(account, 12)).rejects.toThrow('offline');
     expect(requestServerDownload).not.toHaveBeenCalled();
+  });
+});
+
+describe('resetProgress', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const episode = (episodeid: number, over: Partial<Episode> = {}) =>
+    ({ episodeid, listenduration: 1200, completed: false, episodeduration: 3600, ...over }) as Episode;
+  const queuedKinds = () => vi.mocked(runOrQueue).mock.calls.map(([, op]) => op.kind);
+
+  it('zeroes the local position, then tells listeners, then the server', async () => {
+    const order: string[] = [];
+    vi.mocked(putLocalPosition).mockImplementationOnce(async () => void order.push('local'));
+    vi.mocked(runOrQueue).mockImplementationOnce(async () => void order.push('server'));
+    const stop = subscribeProgressReset((accountId, id) => order.push(`listener ${accountId}:${id}`));
+    await resetProgress(account, episode(31));
+    stop();
+    expect(order).toEqual(['local', 'listener a:31', 'server']);
+    expect(putLocalPosition).toHaveBeenCalledWith(expect.objectContaining({ episodeId: 31, seconds: 0 }));
+    expect(queuedKinds()).toEqual(['reset_progress']);
+  });
+
+  it('marks a played episode unplayed too', async () => {
+    const ep = episode(32, { completed: true });
+    await resetProgress(account, ep);
+    expect(queuedKinds()).toEqual(['reset_progress', 'mark_uncompleted']);
+    expect(knownCompleted('a', ep)).toBe(false);
+  });
+
+  it('overrides the progress of episodes fetched before the reset', async () => {
+    await resetProgress(account, episode(33));
+    expect(withKnownProgress('a', episode(33))).toMatchObject({ listenduration: 0 });
+    expect(withKnownProgress('b', episode(33))).toMatchObject({ listenduration: 1200 });
+  });
+
+  it('keeps preview episodes local', async () => {
+    await resetProgress(account, episode(-4));
+    expect(putLocalPosition).toHaveBeenCalledWith(expect.objectContaining({ episodeId: -4, synced: false }));
+    expect(runOrQueue).not.toHaveBeenCalled();
   });
 });

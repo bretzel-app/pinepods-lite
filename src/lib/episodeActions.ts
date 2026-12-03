@@ -4,9 +4,10 @@ import {
   markEpisodeCompleted,
   markEpisodeUncompleted,
   requestServerDownload,
+  resetEpisodeProgress,
   saveEpisode,
 } from './api';
-import { cacheSet } from './db';
+import { cacheSet, putLocalPosition } from './db';
 import { removeDownloadedEpisode } from './downloads';
 import { runOrQueue } from './sync';
 
@@ -25,6 +26,36 @@ function setCompletion(accountId: string, episodeId: number, completed: boolean)
 /** The episode's played state, including changes made since it was fetched. */
 export function knownCompleted(accountId: string, episode: Episode): boolean {
   return completionOverrides.get(`${accountId}:${episode.episodeid}`) ?? episode.completed;
+}
+
+type ResetListener = (accountId: string, episodeId: number) => void;
+
+const resetListeners = new Set<ResetListener>();
+// Episodes whose progress was reset in this session, keyed like
+// completionOverrides: the listenduration of lists fetched before is stale.
+const progressResets = new Set<string>();
+
+/** `episode` with the played state and progress set in this session, which
+ * win over what the server said when it was fetched. */
+export function withKnownProgress(accountId: string, episode: Episode): Episode {
+  const key = `${accountId}:${episode.episodeid}`;
+  const completed = completionOverrides.get(key);
+  const reset = progressResets.has(key);
+  if (completed === undefined && !reset) return episode;
+  return {
+    ...episode,
+    ...(completed !== undefined ? { completed } : {}),
+    ...(reset ? { listenduration: 0 } : {}),
+  };
+}
+
+/** Hear about episodes whose progress was reset, so the player can rewind
+ * and rows on screen can drop the progress they read. */
+export function subscribeProgressReset(listener: ResetListener): () => void {
+  resetListeners.add(listener);
+  return () => {
+    resetListeners.delete(listener);
+  };
 }
 
 /** Hear about episodes marked played/unplayed (manually or by playback
@@ -59,6 +90,45 @@ export async function markUncompleted(account: Account, episode: Episode): Promi
     markEpisodeUncompleted(account, id),
   );
   await cacheSet(account.id, `episode:${id}`, { ...episode, completed: false });
+}
+
+/**
+ * Start an episode over: position back to 0 and, if it was played, unplayed
+ * again. Listeners hear before the server does, so a player that has it
+ * loaded rewinds before it can report the old position again; they hear after
+ * the local position is 0, so what they re-read is. Server-synced, queued
+ * while offline.
+ */
+export async function resetProgress(account: Account, episode: Episode): Promise<void> {
+  const id = episode.episodeid;
+  const key = `${account.id}:${id}`;
+  const at = Date.now();
+  const wasCompleted = knownCompleted(account.id, episode);
+  // Preview episodes (negative synthetic ids) only exist on this device.
+  const onServer = id > 0;
+  progressResets.add(key);
+  await putLocalPosition({
+    key,
+    accountId: account.id,
+    episodeId: id,
+    seconds: 0,
+    duration: episode.episodeduration || 0,
+    updatedAt: at,
+    synced: onServer,
+  });
+  for (const listener of resetListeners) listener(account.id, id);
+  if (wasCompleted) setCompletion(account.id, id, false);
+  if (onServer) {
+    await runOrQueue(account, { kind: 'reset_progress', episodeId: id, at }, () =>
+      resetEpisodeProgress(account, id, at),
+    );
+    if (wasCompleted) {
+      await runOrQueue(account, { kind: 'mark_uncompleted', episodeId: id }, () =>
+        markEpisodeUncompleted(account, id),
+      );
+    }
+  }
+  await cacheSet(account.id, `episode:${id}`, { ...episode, listenduration: 0, completed: false });
 }
 
 /**

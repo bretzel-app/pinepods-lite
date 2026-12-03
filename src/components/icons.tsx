@@ -118,6 +118,13 @@ export const CheckIcon = ({ className }: IconProps) => (
   </svg>
 );
 
+export const RestartIcon = ({ className }: IconProps) => (
+  <svg {...base} className={className}>
+    <path d="M3 12a9 9 0 1 0 2.6-6.4L3 8" />
+    <path d="M3 3v5h5" />
+  </svg>
+);
+
 export const CloudOffIcon = ({ className }: IconProps) => (
   <svg {...base} className={className}>
     <path d="M6.6 6.6A6 6 0 0 0 6 18h11" />

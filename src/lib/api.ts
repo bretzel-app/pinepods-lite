@@ -409,6 +409,32 @@ export async function recordListenDuration(
   });
 }
 
+/**
+ * Put an episode's position back to the start. `POST /progress` keeps the newest observation,
+ * so a reset replayed later from the offline queue still beats positions older than `at`;
+ * `record_listen_duration` would ignore a position moving back that another key reported.
+ * Servers without `/progress` get the old call, which sets the position as given.
+ */
+export async function resetEpisodeProgress(
+  account: Account,
+  episodeId: number,
+  at: number,
+): Promise<void> {
+  try {
+    await request(account, '/api/data/progress', {
+      method: 'POST',
+      body: JSON.stringify({
+        sent_at: Date.now(),
+        client: 'web',
+        updates: [{ episode_id: episodeId, is_youtube: false, position: 0, at, listened: 0 }],
+      }),
+    });
+  } catch (e) {
+    if (!(e instanceof ApiError) || (e.status !== 404 && e.status !== 405)) throw e;
+    await recordListenDuration(account, episodeId, 0);
+  }
+}
+
 export async function markEpisodeCompleted(account: Account, episodeId: number): Promise<void> {
   await request(account, '/api/data/mark_episode_completed', {
     method: 'POST',

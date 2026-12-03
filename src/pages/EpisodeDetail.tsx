@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useReducer, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import type { Episode } from '../lib/types';
 import { useActiveAccount } from '../lib/accounts';
@@ -16,10 +16,24 @@ import {
   subscribeDownloads,
 } from '../lib/downloads';
 import { runOrQueue } from '../lib/sync';
-import { markCompleted, markUncompleted } from '../lib/episodeActions';
+import {
+  markCompleted,
+  markUncompleted,
+  resetProgress,
+  subscribeProgressReset,
+  withKnownProgress,
+} from '../lib/episodeActions';
 import AdStatus from '../components/AdStatus';
 import TranscriptView from '../components/TranscriptView';
-import { CheckIcon, DownloadIcon, PauseIcon, PlayIcon, StarIcon, TrashIcon } from '../components/icons';
+import {
+  CheckIcon,
+  DownloadIcon,
+  PauseIcon,
+  PlayIcon,
+  RestartIcon,
+  StarIcon,
+  TrashIcon,
+} from '../components/icons';
 
 export default function EpisodeDetail() {
   const account = useActiveAccount();
@@ -75,6 +89,19 @@ export default function EpisodeDetail() {
     });
   }, [account.id, id]);
 
+  // The bump re-renders even when the local position was already 0.
+  const [, bumpReset] = useReducer((n: number) => n + 1, 0);
+  useEffect(
+    () =>
+      subscribeProgressReset((accountId, episodeId) => {
+        if (accountId !== account.id || episodeId !== id) return;
+        setLocalSeconds(0);
+        setCompleted(false);
+        bumpReset();
+      }),
+    [account.id, id],
+  );
+
   const isCurrent = player.episode?.episodeid === id;
   const isPlaying = isCurrent && player.playing;
   const isCompleted = completed ?? episode?.completed ?? false;
@@ -84,7 +111,8 @@ export default function EpisodeDetail() {
   useEffect(() => {
     if (isCurrent && player.episode?.completed) setCompleted(true);
   }, [isCurrent, player.episode?.completed]);
-  const listened = isCurrent ? player.position : Math.max(localSeconds, episode?.listenduration ?? 0);
+  const serverSeconds = episode ? (withKnownProgress(account.id, episode).listenduration ?? 0) : 0;
+  const listened = isCurrent ? player.position : Math.max(localSeconds, serverSeconds);
   const total = (isCurrent && player.duration) || episode?.episodeduration || 0;
   const started = listened > 5 && !isCompleted;
 
@@ -120,6 +148,10 @@ export default function EpisodeDetail() {
     const next = !isCompleted;
     setCompleted(next);
     void (next ? markCompleted(account, episode) : markUncompleted(account, episode));
+  };
+
+  const onResetProgress = () => {
+    if (episode) void resetProgress(account, episode);
   };
 
   if (!episode) {
@@ -182,6 +214,12 @@ export default function EpisodeDetail() {
           <CheckIcon />
           {isCompleted ? 'Mark unplayed' : 'Mark played'}
         </button>
+        {(started || isCompleted) && (
+          <button className="btn secondary" onClick={onResetProgress}>
+            <RestartIcon />
+            Reset progress
+          </button>
+        )}
         <button className="btn secondary" onClick={onDownload} disabled={downloading}>
           {downloading ? (
             <>

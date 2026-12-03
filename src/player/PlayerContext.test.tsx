@@ -40,7 +40,12 @@ vi.mock('../lib/api', () => ({
   serverStreamUrl: (_account: Account, id: number) => `https://pp/stream/${id}`,
 }));
 vi.mock('../lib/adInfo', () => ({ loadAdInfo: mocks.loadAdInfo }));
-vi.mock('../lib/episodeActions', () => ({ markCompleted: vi.fn(async () => {}) }));
+vi.mock('../lib/episodeActions', () => ({
+  markCompleted: vi.fn(async () => {}),
+  subscribeCompletion: () => () => {},
+  subscribeProgressReset: () => () => {},
+  withKnownProgress: (_accountId: string, ep: unknown) => ep,
+}));
 vi.mock('../lib/downloads', () => ({
   subscribeDownloads: (fn: () => void) => {
     mocks.downloadListeners.add(fn);

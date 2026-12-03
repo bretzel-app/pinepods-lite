@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { Episode } from '../lib/types';
 import type { PlayQueue } from '../lib/playQueue';
@@ -19,7 +19,10 @@ import {
   knownCompleted,
   markCompleted,
   markUncompleted,
+  resetProgress,
   subscribeCompletion,
+  subscribeProgressReset,
+  withKnownProgress,
 } from '../lib/episodeActions';
 import AdStatus from './AdStatus';
 import { useBackDismiss } from '../lib/useBackDismiss';
@@ -30,6 +33,7 @@ import {
   MoreIcon,
   PauseIcon,
   PlayIcon,
+  RestartIcon,
   StarIcon,
   TrashIcon,
 } from './icons';
@@ -74,6 +78,19 @@ export default function EpisodeRow({ episode, hidePodcast, onChanged, queue }: P
     [account.id, episode.episodeid],
   );
 
+  // Progress reset here or on another row of the same episode: drop what was
+  // read; the bump re-renders even when the local position was already 0.
+  const [, bumpReset] = useReducer((n: number) => n + 1, 0);
+  useEffect(
+    () =>
+      subscribeProgressReset((accountId, episodeId) => {
+        if (accountId !== account.id || episodeId !== episode.episodeid) return;
+        setLocalSeconds(0);
+        bumpReset();
+      }),
+    [account.id, episode.episodeid],
+  );
+
   // Track local download presence + in-flight progress.
   useEffect(() => {
     let cancelled = false;
@@ -109,7 +126,7 @@ export default function EpisodeRow({ episode, hidePodcast, onChanged, queue }: P
 
   const listened = isCurrent
     ? player.position
-    : Math.max(localSeconds ?? 0, episode.listenduration ?? 0);
+    : Math.max(localSeconds ?? 0, withKnownProgress(account.id, episode).listenduration ?? 0);
   // The loaded file's length beats the feed's (ad insertion makes them differ),
   // so the playing row agrees with the player bar.
   const total = (isCurrent && player.duration) || episode.episodeduration || 0;
@@ -198,6 +215,10 @@ export default function EpisodeRow({ episode, hidePodcast, onChanged, queue }: P
     void (next ? markCompleted(account, episode) : markUncompleted(account, episode)).then(() =>
       onChanged?.(),
     );
+  };
+
+  const onResetProgress = () => {
+    void resetProgress(account, episode).then(() => onChanged?.());
   };
 
   const sheetAction = (fn: () => void) => () => {
@@ -307,6 +328,12 @@ export default function EpisodeRow({ episode, hidePodcast, onChanged, queue }: P
               <CheckIcon />
               {completed ? 'Mark unplayed' : 'Mark played'}
             </button>
+            {(started || completed) && (
+              <button onClick={sheetAction(onResetProgress)}>
+                <RestartIcon />
+                Reset progress
+              </button>
+            )}
             <button onClick={sheetAction(onToggleSave)}>
               <StarIcon filled={saved} />
               {saved ? 'Unsave' : 'Save'}

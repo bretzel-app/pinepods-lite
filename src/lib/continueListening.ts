@@ -1,5 +1,6 @@
 import type { Account, Episode } from './types';
 import { cacheGet, getDownload, listLocalPositions } from './db';
+import { withKnownProgress } from './episodeActions';
 
 /**
  * Builds the "Continue listening" list by merging two sources of truth:
@@ -51,7 +52,9 @@ export async function buildContinueListening(
   }
   const byId = new Map<number, Entry>();
 
-  for (const ep of history) {
+  for (const fetched of history) {
+    // Progress reset or played state set since the history was fetched wins.
+    const ep = withKnownProgress(account.id, fetched);
     byId.set(ep.episodeid, {
       ep,
       listened: ep.listenduration ?? 0,

@@ -104,5 +104,6 @@ export interface PendingOp {
     | { kind: 'unsave_episode'; episodeId: number }
     | { kind: 'mark_completed'; episodeId: number }
     | { kind: 'mark_uncompleted'; episodeId: number }
-    | { kind: 'record_position'; episodeId: number; seconds: number };
+    | { kind: 'record_position'; episodeId: number; seconds: number }
+    | { kind: 'reset_progress'; episodeId: number; at: number };
 }
