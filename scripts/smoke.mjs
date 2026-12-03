@@ -454,6 +454,30 @@ async function main() {
   );
   console.log('PASS long podcast paging, chunked list, full search');
 
+  // ---- Back from an episode returns to the row that was tapped ----
+  // The list re-mounts empty and fills from the cache, so the browser's own
+  // restoration would land at the top.
+  const tapped = page.locator('.episode-row', { hasText: 'Long Ep 300' });
+  await tapped.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollBy(0, -120));
+  const topBefore = await tapped.evaluate((el) => el.getBoundingClientRect().top);
+  await tapped.locator('.episode-main').click();
+  await page.waitForFunction(() => location.pathname === '/episodes/5150');
+  if ((await page.evaluate(() => window.scrollY)) !== 0)
+    throw new Error('Episode page did not open at the top');
+  await page.goBack();
+  await page.waitForFunction(
+    (top) => {
+      const row = [...document.querySelectorAll('.episode-row')].find((r) =>
+        r.textContent.includes('Long Ep 300'),
+      );
+      return row && Math.abs(row.getBoundingClientRect().top - top) < 2;
+    },
+    topBefore,
+    { timeout: 5000 },
+  );
+  console.log('PASS back from an episode restores the list at the tapped row');
+
   // ---- search + subscribe ----
   await page.click('nav.sidebar a[href="/search"]');
   await page.fill('input[type=search]', 'found');

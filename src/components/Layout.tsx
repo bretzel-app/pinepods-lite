@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import PlayerBar from '../player/PlayerBar';
+import { useScrollRestoration } from '../lib/scrollRestore';
 import {
   CloudOffIcon,
   DownloadIcon,
@@ -37,6 +38,7 @@ export function useOnline(): boolean {
 
 export default function Layout() {
   const online = useOnline();
+  useScrollRestoration();
 
   const nav = links.map(({ to, label, icon: Icon, end }) => (
     <NavLink key={to} to={to} end={end} className={({ isActive }) => (isActive ? 'active' : '')}>
