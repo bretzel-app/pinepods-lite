@@ -148,6 +148,7 @@ async function main() {
   const errors = [];
   let completedCalls = 0;
   let uncompletedCalls = 0;
+  const progressUpdates = [];
   let sweepCompleted103 = false;
   const kidPods = [];
   const kidPositions = [];
@@ -313,6 +314,10 @@ async function main() {
     if (p === '/api/data/mark_episode_uncompleted') {
       uncompletedCalls++;
       return json({ detail: 'ok' });
+    }
+    if (p === '/api/data/progress') {
+      progressUpdates.push(...route.request().postDataJSON().updates);
+      return json({ results: [] });
     }
     if (p === '/api/data/record_listen_duration') {
       const body = route.request().postDataJSON();
@@ -558,6 +563,24 @@ async function main() {
   await page.waitForSelector('.action-sheet', { state: 'detached' });
   console.log('PASS mark played/unplayed via action sheet');
 
+  // ---- reset progress: the server still says 300s, the rows show none ----
+  if (!(await page.locator('.episode-row', { hasText: 'Episode One' }).first().textContent()).includes('left'))
+    throw new Error('Episode One should start with progress');
+  await page
+    .locator('.continue-listening .episode-row', { hasText: 'Episode One' })
+    .locator('button[title="More"]')
+    .click();
+  await page.click('.action-sheet button:has-text("Reset progress")');
+  await page.waitForSelector('.action-sheet', { state: 'detached' });
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('.episode-row')]
+      .filter((r) => r.textContent.includes('Episode One'))
+      .every((r) => !r.querySelector('.progress-track') && !r.textContent.includes('left')),
+  );
+  if (!progressUpdates.some((u) => u.episode_id === 101 && u.position === 0))
+    throw new Error('Reset progress did not send position 0');
+  console.log('PASS reset progress via action sheet');
+
   // ---- episode detail page (row click navigates) ----
   await page
     .locator('.episode-row', { hasText: 'Episode One' })
@@ -568,6 +591,10 @@ async function main() {
   await page.waitForFunction(() => document.body.textContent.includes('Description'));
   const detailBody = await page.textContent('body');
   if (!detailBody.includes('First test episode')) throw new Error('Detail missing description');
+  if (!(await page.textContent('.detail-actions .btn')).includes('Play'))
+    throw new Error('A reset episode should offer Play, not Resume');
+  if (await page.locator('.detail-actions button', { hasText: 'Reset progress' }).count())
+    throw new Error('Reset progress shown with no progress to reset');
   console.log('PASS episode detail page');
 
   // ---- finish flow: download, play to the end (mock audio is 1s) ----

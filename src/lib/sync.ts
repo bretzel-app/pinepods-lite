@@ -4,6 +4,7 @@ import {
   markEpisodeCompleted,
   markEpisodeUncompleted,
   recordListenDuration,
+  resetEpisodeProgress,
   unsaveEpisode,
 } from './api';
 import { starEpisode } from './episodeActions';
@@ -33,12 +34,15 @@ export async function flushPendingOps(account: Account): Promise<void> {
   flushing = true;
   try {
     const ops = await listOps(account.id);
-    // Only keep the newest position per episode; older ones are superseded.
+    // Only keep the newest position per episode; older ones are superseded,
+    // and so is any position queued before a reset of its episode: the server
+    // would date it now, after the reset it replays.
     const latestPosition = new Map<number, number>();
+    const latestReset = new Map<number, number>();
     for (const p of ops) {
-      if (p.op.kind === 'record_position') {
-        latestPosition.set(p.op.episodeId, Math.max(latestPosition.get(p.op.episodeId) ?? 0, p.id!));
-      }
+      const latest =
+        p.op.kind === 'record_position' ? latestPosition : p.op.kind === 'reset_progress' ? latestReset : null;
+      if (latest) latest.set(p.op.episodeId, Math.max(latest.get(p.op.episodeId) ?? 0, p.id!));
     }
     for (const pending of ops) {
       const { op } = pending;
@@ -56,8 +60,14 @@ export async function flushPendingOps(account: Account): Promise<void> {
           case 'mark_uncompleted':
             await markEpisodeUncompleted(account, op.episodeId);
             break;
+          case 'reset_progress':
+            await resetEpisodeProgress(account, op.episodeId, op.at);
+            break;
           case 'record_position':
-            if (latestPosition.get(op.episodeId) === pending.id) {
+            if (
+              latestPosition.get(op.episodeId) === pending.id &&
+              (latestReset.get(op.episodeId) ?? 0) < pending.id!
+            ) {
               await recordListenDuration(account, op.episodeId, op.seconds);
             }
             break;

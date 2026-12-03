@@ -11,7 +11,12 @@ import {
 import type { Account, Episode } from '../lib/types';
 import { cacheGet, cacheSet, listDownloads, listLocalPositions } from '../lib/db';
 import { getAllPodcastEpisodes, getEpisodeMetadata } from '../lib/api';
-import { markCompleted } from '../lib/episodeActions';
+import {
+  markCompleted,
+  subscribeCompletion,
+  subscribeProgressReset,
+  withKnownProgress,
+} from '../lib/episodeActions';
 import { subscribeDownloads } from '../lib/downloads';
 import { useAccounts } from '../lib/accounts';
 import { buildPlaybackItems, decideStartup, downloadsSignature, itemChanged, playlistWindow } from './resume';
@@ -86,7 +91,8 @@ async function playlistItems(
     listDownloads(account.id),
     listLocalPositions(account.id),
   ]);
-  const cued = episodes.map((e, i) => (i === index ? ep : e));
+  // Lists predate a progress reset or played state set since: resume from what is known now.
+  const cued = episodes.map((e, i) => withKnownProgress(account.id, i === index ? ep : e));
   const ctx = {
     downloads: new Map(downloads.map((d) => [d.episode.episodeid, d])),
     localSeconds: new Map(positions.map((p) => [p.episodeId, p.seconds])),
@@ -493,6 +499,32 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       engine.updatePlaylist(items);
     }
   }, [engine]);
+
+  // Progress reset or played state changed elsewhere (episode rows, detail
+  // page): rewind the loaded episode before it reports its old position again,
+  // and re-cue the rest of the playlist from what is known now.
+  useEffect(() => {
+    const isShown = (accountId: string, episodeId: number) =>
+      playbackAccountRef.current?.id === accountId && episodeRef.current?.episodeid === episodeId;
+    const unsubReset = subscribeProgressReset((accountId, episodeId) => {
+      if (isShown(accountId, episodeId)) {
+        engine.seek(0);
+        lastRef.current = { ...lastRef.current, position: 0 };
+        setPosition(0);
+      }
+      if (playlistRef.current?.account.id === accountId) void sendPlaylist();
+    });
+    const unsubCompletion = subscribeCompletion((accountId, episodeId, completed) => {
+      const shown = episodeRef.current;
+      if (shown && isShown(accountId, episodeId) && shown.completed !== completed) {
+        showEpisode({ ...shown, completed });
+      }
+    });
+    return () => {
+      unsubReset();
+      unsubCompletion();
+    };
+  }, [engine, sendPlaylist, showEpisode]);
 
   // Find the current episode's neighbours: in the list it was played from
   // when there is one, else in its podcast by publication date, so "next"
