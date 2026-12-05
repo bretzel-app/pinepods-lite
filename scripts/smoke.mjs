@@ -603,6 +603,10 @@ async function main() {
   );
   if (!progressUpdates.some((u) => u.episode_id === 101 && u.position === 0))
     throw new Error('Reset progress did not send position 0');
+  // Nothing left to continue: it leaves Continue listening, though the server still says 300s.
+  await page.waitForFunction(
+    () => !document.querySelector('.continue-listening')?.textContent.includes('Episode One'),
+  );
   console.log('PASS reset progress via action sheet');
 
   // ---- episode detail page (row click navigates) ----

@@ -9,12 +9,16 @@ vi.mock('./api', () => ({
   requestServerDownload: vi.fn(async () => {}),
   resetEpisodeProgress: vi.fn(),
 }));
-vi.mock('./db', () => ({ cacheSet: vi.fn(), putLocalPosition: vi.fn(async () => {}) }));
+vi.mock('./db', () => ({
+  cacheGet: vi.fn(async () => undefined),
+  cacheSet: vi.fn(),
+  putLocalPosition: vi.fn(async () => {}),
+}));
 vi.mock('./downloads', () => ({ removeDownloadedEpisode: vi.fn() }));
 vi.mock('./sync', () => ({ runOrQueue: vi.fn() }));
 
 import { getEpisodeMetadata, requestServerDownload, saveEpisode } from './api';
-import { putLocalPosition } from './db';
+import { cacheGet, cacheSet, putLocalPosition } from './db';
 import { runOrQueue } from './sync';
 import {
   knownCompleted,
@@ -95,6 +99,23 @@ describe('resetProgress', () => {
     await resetProgress(account, episode(33));
     expect(withKnownProgress('a', episode(33))).toMatchObject({ listenduration: 0 });
     expect(withKnownProgress('b', episode(33))).toMatchObject({ listenduration: 1200 });
+  });
+
+  it('clears the episode in the cached history Continue listening starts from', async () => {
+    const other = episode(40);
+    vi.mocked(cacheGet).mockResolvedValueOnce([episode(34, { completed: true }), other]);
+    await resetProgress(account, episode(34, { completed: true }));
+    expect(cacheGet).toHaveBeenCalledWith('a', 'history');
+    expect(cacheSet).toHaveBeenCalledWith('a', 'history', [
+      expect.objectContaining({ episodeid: 34, listenduration: 0, completed: false }),
+      other,
+    ]);
+  });
+
+  it('leaves a history without the episode alone', async () => {
+    vi.mocked(cacheGet).mockResolvedValueOnce([episode(40)]);
+    await resetProgress(account, episode(35));
+    expect(cacheSet).not.toHaveBeenCalledWith('a', 'history', expect.anything());
   });
 
   it('keeps preview episodes local', async () => {

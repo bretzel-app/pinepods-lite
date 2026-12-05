@@ -7,7 +7,7 @@ import {
   resetEpisodeProgress,
   saveEpisode,
 } from './api';
-import { cacheSet, putLocalPosition } from './db';
+import { cacheGet, cacheSet, putLocalPosition } from './db';
 import { removeDownloadedEpisode } from './downloads';
 import { runOrQueue } from './sync';
 
@@ -128,7 +128,18 @@ export async function resetProgress(account: Account, episode: Episode): Promise
       );
     }
   }
-  await cacheSet(account.id, `episode:${id}`, { ...episode, listenduration: 0, completed: false });
+  const reset = { listenduration: 0, completed: false };
+  await cacheSet(account.id, `episode:${id}`, { ...episode, ...reset });
+  // Continue listening renders from the cached history before the server
+  // answers (and instead of it, offline): it must not bring the episode back.
+  const history = await cacheGet<Episode[]>(account.id, 'history');
+  if (history?.some((e) => e.episodeid === id)) {
+    await cacheSet(
+      account.id,
+      'history',
+      history.map((e) => (e.episodeid === id ? { ...e, ...reset } : e)),
+    );
+  }
 }
 
 /**
