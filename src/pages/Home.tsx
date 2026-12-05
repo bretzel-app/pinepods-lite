@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useReducer, useState } from 'react';
 import { useActiveAccount } from '../lib/accounts';
 import { getRecentEpisodes, getUserHistory } from '../lib/api';
 import { useCached } from '../lib/useCached';
 import { buildContinueListening, isEffectivelyFinished } from '../lib/continueListening';
+import { subscribeCompletion, subscribeProgressReset } from '../lib/episodeActions';
 import type { Episode } from '../lib/types';
 import EpisodeRow from '../components/EpisodeRow';
 
@@ -15,6 +16,22 @@ export default function Home() {
     return episodes;
   });
 
+  // Rebuild when an episode is reset or marked played/unplayed here: the
+  // history it was built from predates that.
+  const [progressVersion, bumpProgress] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    const unsubReset = subscribeProgressReset((accountId) => {
+      if (accountId === account.id) bumpProgress();
+    });
+    const unsubCompletion = subscribeCompletion((accountId) => {
+      if (accountId === account.id) bumpProgress();
+    });
+    return () => {
+      unsubReset();
+      unsubCompletion();
+    };
+  }, [account.id]);
+
   // Server history merged with local (offline) progress, finished ones dropped.
   const [inProgress, setInProgress] = useState<Episode[]>([]);
   useEffect(() => {
@@ -25,7 +42,7 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [account, history.data]);
+  }, [account, history.data, progressVersion]);
 
   // Home is a "what's next" feed: finished episodes have no business here.
   // (Podcast pages keep the All/Unplayed toggle for browsing back-catalog.)
