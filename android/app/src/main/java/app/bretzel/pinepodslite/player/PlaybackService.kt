@@ -1,12 +1,16 @@
 package app.bretzel.pinepodslite.player
 
 import android.app.PendingIntent
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.ViewConfiguration
 import androidx.annotation.OptIn
+import androidx.core.content.IntentCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -169,6 +173,14 @@ class PlaybackService : MediaLibraryService() {
     private var selfSeek = false
     private var lastCheckpointAt = 0L
     private var fade: Runnable? = null
+    private val taps = PlayPauseTaps(
+        ViewConfiguration.getDoubleTapTimeout().toLong(),
+        post = { r, delay -> main.postDelayed(r, delay) },
+        cancel = { main.removeCallbacks(it) },
+        // Through sessionPlayer: a press of play, as when Media3 handles it.
+        toggle = { Util.handlePlayPauseButtonAction(sessionPlayer) },
+        next = { sessionPlayer.seekToNext() },
+    )
     private var tickPending = false
     private val tick = Runnable {
         tickPending = false
@@ -627,6 +639,27 @@ class PlaybackService : MediaLibraryService() {
                 )
             }
             return Futures.immediateFuture(result.build())
+        }
+
+        // Headphones, Bluetooth and the notification. Play/pause presses that
+        // other apps relay (Media3's legacy controllers: Bluetooth, the Google
+        // app for Pixel Buds) go to [taps]; the rest is Media3's.
+        override fun onMediaButtonEvent(
+            session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent,
+        ): Boolean {
+            val event = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                ?: return false
+            val relayedPlayPause =
+                (event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || event.keyCode == KeyEvent.KEYCODE_HEADSETHOOK) &&
+                    controllerInfo.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION
+            if (!relayedPlayPause) {
+                // Another key: a pending single press goes first, in order.
+                if (event.action == KeyEvent.ACTION_DOWN) taps.flush()
+                return false
+            }
+            // Only the first key down counts; key ups and long-press repeats are consumed.
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) taps.onPress()
+            return true
         }
 
         override fun onGetLibraryRoot(
