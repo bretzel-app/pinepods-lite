@@ -3,6 +3,7 @@ import {
   getEpisodeMetadata,
   markEpisodeCompleted,
   markEpisodeUncompleted,
+  requestAdDetection,
   requestServerDownload,
   resetEpisodeProgress,
   saveEpisode,
@@ -143,16 +144,23 @@ export async function resetProgress(account: Account, episode: Episode): Promise
 }
 
 /**
- * Star (save) an episode and ask the server to download it, so the ad-skip job
- * can transcribe it. A failed save propagates (so it can be queued offline);
- * the download request is best-effort and never fails the star.
+ * Star (save) an episode and ask the server to find its ads, which downloads
+ * and transcribes it first. A server that can't do that still downloads it.
+ * A failed save propagates (so it can be queued offline); the rest is
+ * best-effort and never fails the star.
  */
 export async function starEpisode(account: Account, episodeId: number): Promise<void> {
   await saveEpisode(account, episodeId);
   try {
     const meta = await getEpisodeMetadata(account, episodeId);
-    if (!meta.downloaded && !meta.is_youtube) await requestServerDownload(account, episodeId);
+    if (meta.is_youtube) return;
+    try {
+      await requestAdDetection(account, episodeId);
+    } catch (e) {
+      if (meta.downloaded) throw e;
+      await requestServerDownload(account, episodeId);
+    }
   } catch (e) {
-    console.warn('Could not request the server download for a starred episode', e);
+    console.warn('Could not start the ad search for a starred episode', e);
   }
 }

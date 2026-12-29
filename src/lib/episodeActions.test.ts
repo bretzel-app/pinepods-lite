@@ -6,6 +6,7 @@ vi.mock('./api', () => ({
   markEpisodeUncompleted: vi.fn(),
   saveEpisode: vi.fn(async () => {}),
   getEpisodeMetadata: vi.fn(),
+  requestAdDetection: vi.fn(async () => {}),
   requestServerDownload: vi.fn(async () => {}),
   resetEpisodeProgress: vi.fn(),
 }));
@@ -17,7 +18,7 @@ vi.mock('./db', () => ({
 vi.mock('./downloads', () => ({ removeDownloadedEpisode: vi.fn() }));
 vi.mock('./sync', () => ({ runOrQueue: vi.fn() }));
 
-import { getEpisodeMetadata, requestServerDownload, saveEpisode } from './api';
+import { getEpisodeMetadata, requestAdDetection, requestServerDownload, saveEpisode } from './api';
 import { cacheGet, cacheSet, putLocalPosition } from './db';
 import { runOrQueue } from './sync';
 import {
@@ -35,28 +36,47 @@ const meta = vi.mocked(getEpisodeMetadata);
 describe('starEpisode', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('saves, then asks the server to download an episode it lacks', async () => {
+  it('saves, then starts the ad search, which downloads the episode itself', async () => {
     meta.mockResolvedValue({ downloaded: false, is_youtube: false } as never);
     await starEpisode(account, 12);
     expect(saveEpisode).toHaveBeenCalledWith(account, 12);
+    expect(requestAdDetection).toHaveBeenCalledWith(account, 12);
+    expect(requestServerDownload).not.toHaveBeenCalled();
+  });
+
+  it('starts the ad search for an episode the server already has', async () => {
+    meta.mockResolvedValue({ downloaded: true, is_youtube: false } as never);
+    await starEpisode(account, 12);
+    expect(requestAdDetection).toHaveBeenCalledWith(account, 12);
+  });
+
+  it('still downloads when the server cannot search for ads', async () => {
+    meta.mockResolvedValue({ downloaded: false, is_youtube: false } as never);
+    vi.mocked(requestAdDetection).mockRejectedValueOnce(new Error('503'));
+    await starEpisode(account, 12);
     expect(requestServerDownload).toHaveBeenCalledWith(account, 12);
   });
 
-  it('does not re-download an episode the server has', async () => {
+  it('does not re-download an episode the server has when the ad search fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     meta.mockResolvedValue({ downloaded: true, is_youtube: false } as never);
+    vi.mocked(requestAdDetection).mockRejectedValueOnce(new Error('503'));
     await starEpisode(account, 12);
     expect(requestServerDownload).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('ignores YouTube items', async () => {
     meta.mockResolvedValue({ downloaded: false, is_youtube: true } as never);
     await starEpisode(account, 12);
+    expect(requestAdDetection).not.toHaveBeenCalled();
     expect(requestServerDownload).not.toHaveBeenCalled();
   });
 
-  it('a failed download request does not fail the star', async () => {
+  it('failed server requests do not fail the star', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     meta.mockResolvedValue({ downloaded: false, is_youtube: false } as never);
+    vi.mocked(requestAdDetection).mockRejectedValueOnce(new Error('503'));
     vi.mocked(requestServerDownload).mockRejectedValueOnce(new Error('boom'));
     await expect(starEpisode(account, 12)).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalled();
@@ -66,7 +86,7 @@ describe('starEpisode', () => {
   it('a failed save fails the star so it can be queued', async () => {
     vi.mocked(saveEpisode).mockRejectedValueOnce(new Error('offline'));
     await expect(starEpisode(account, 12)).rejects.toThrow('offline');
-    expect(requestServerDownload).not.toHaveBeenCalled();
+    expect(requestAdDetection).not.toHaveBeenCalled();
   });
 });
 

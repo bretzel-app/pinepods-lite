@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, getGeneratedTranscript, normalizeEpisode, resetEpisodeProgress } from './api';
+import {
+  ApiError,
+  getAdSearch,
+  getGeneratedTranscript,
+  normalizeEpisode,
+  requestAdDetection,
+  resetEpisodeProgress,
+} from './api';
 import type { Account } from './types';
 
 describe('normalizeEpisode', () => {
@@ -75,5 +82,44 @@ describe('resetEpisodeProgress', () => {
     const fetchMock = reply(500);
     await expect(resetEpisodeProgress(account, 7, 1_000)).rejects.toBeInstanceOf(ApiError);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('requestAdDetection', () => {
+  const account = { id: 'a', serverUrl: 'https://pp', apiKey: 'k', userId: 2 } as Account;
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    [undefined, false],
+    [true, true],
+  ])('asks for a download first (force %s)', async (force, sent) => {
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{"task_id":"t"}', { status: 200 }));
+    vi.stubGlobal('fetch', fetch);
+    await requestAdDetection(account, 7, force);
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe('https://pp/api/data/detect_ads');
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(init?.body as string)).toEqual({ episode_id: 7, user_id: 2, force: sent, download_first: true });
+  });
+});
+
+describe('getAdSearch', () => {
+  const account = { id: 'a', serverUrl: 'https://pp', apiKey: 'k', userId: 2 } as Account;
+  afterEach(() => vi.unstubAllGlobals());
+  const done = { task_type: 'detect_ads', status: 'SUCCESS', result: { episode_id: 7, ads: 0 } };
+  const running = { task_type: 'detect_ads', status: 'DOWNLOADING', result: null };
+
+  it.each([
+    ['this episode is done, another one runs', [running, done], 'done'],
+    ['one runs; the server does not say for which episode', [running], 'running'],
+    ['one waits', [{ ...running, status: 'PENDING' }], 'running'],
+    ['only another episode is done', [{ ...done, result: { episode_id: 8, ads: 0 } }], null],
+    ['it failed', [{ ...running, status: 'FAILED' }], null],
+    ['other work runs', [{ ...running, task_type: 'download_episode' }], null],
+  ])('%s', async (_, tasks, expected) => {
+    const fetch = vi.fn(async (_url: string) => new Response(JSON.stringify(tasks), { status: 200 }));
+    vi.stubGlobal('fetch', fetch);
+    expect(await getAdSearch(account, 7)).toBe(expected);
+    expect(fetch.mock.calls[0][0]).toBe('https://pp/api/tasks/user/2');
   });
 });

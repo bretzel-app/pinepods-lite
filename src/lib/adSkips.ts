@@ -1,11 +1,13 @@
 import type { PlaybackSource, Skips } from '../player/engine/types';
-import type { AdAudio, SkipSegment, TranscriptStatus } from './api';
+import type { AdAudio, AdSearch, SkipSegment, TranscriptStatus } from './api';
 import type { DownloadEntry, Episode } from './types';
 
 export interface AdInfo {
   transcript: TranscriptStatus | null;
   segments: SkipSegment[];
   adAudio: AdAudio | null;
+  /** Only for a transcribed episode without ads. */
+  search?: AdSearch | null;
   fetchedAt: number;
 }
 
@@ -24,8 +26,9 @@ export function adRanges(info: AdInfo): [number, number][] {
   return merged;
 }
 
+/** Searched for ads for sure: it has some, or a marker says so. */
 export function isScanned(info: AdInfo): boolean {
-  return info.segments.some((s) => s.kind === 'ad-scan');
+  return info.segments.some((s) => s.kind === 'ad-scan' || s.kind === 'ad');
 }
 
 /** The name the engines give a source; ranges are only valid for this uri. */
@@ -69,6 +72,7 @@ export type AdStatus =
         | 'transcribing'
         | 'transcription_failed'
         | 'finding_ads'
+        | 'not_searched'
         | 'no_ads'
         | 'other_copy'
         | 'expired';
@@ -87,7 +91,9 @@ export function adStatus(
     if (!episode.downloaded) return { kind: 'downloading' };
     if (info.transcript === 'running') return { kind: 'transcribing' };
     if (info.transcript === 'failed') return { kind: 'transcription_failed' };
-    if (info.transcript === 'complete') return { kind: 'finding_ads' };
+    if (info.transcript === 'complete') {
+      return { kind: info.search === 'running' ? 'finding_ads' : info.search === 'done' ? 'no_ads' : 'not_searched' };
+    }
     return { kind: 'waiting' };
   }
   const ranges = adRanges(info);
@@ -99,12 +105,29 @@ export function adStatus(
   return { kind: 'other_copy' };
 }
 
+/** Label of the button that starts an ad search, or null while the server is already on it. */
+export function adSearchLabel(s: AdStatus): string | null {
+  switch (s.kind) {
+    case 'downloading':
+    case 'transcribing':
+    case 'finding_ads':
+      return null;
+    case 'waiting':
+    case 'transcription_failed':
+    case 'not_searched':
+      return 'Find ads';
+    default:
+      return 'Find ads again';
+  }
+}
+
 const LABELS: Record<Exclude<AdStatus['kind'], 'skipping'>, [string, string]> = {
   downloading: ['Downloading to server', 'Downloading'],
   waiting: ['Waiting to transcribe', 'Waiting'],
   transcribing: ['Transcribing', 'Transcribing'],
   transcription_failed: ['Transcription failed', 'Failed'],
   finding_ads: ['Finding ads', 'Finding ads'],
+  not_searched: ['Ads not searched yet', 'Not searched'],
   no_ads: ['No ads found', 'No ads'],
   other_copy: ['Ads found on a different copy — delete the download and download it again', 'Other copy'],
   expired: ['Server copy expired — ads play when streaming', 'Expired'],

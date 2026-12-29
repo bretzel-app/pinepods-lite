@@ -1,5 +1,5 @@
-import { getGeneratedTranscriptStatus, getSkipSegments } from './api';
-import { stampDownload, type AdInfo } from './adSkips';
+import { getAdSearch, getGeneratedTranscriptStatus, getSkipSegments } from './api';
+import { isScanned, stampDownload, type AdInfo } from './adSkips';
 import { cacheGet, cacheSet, getDownload, putDownloadEntry } from './db';
 import type { Account, Episode } from './types';
 
@@ -12,10 +12,15 @@ export async function refreshAdInfo(account: Account, episodeId: number): Promis
   const { segments, adAudio } = await getSkipSegments(account, episodeId);
   // The transcript endpoint sends the whole transcript; its status only matters before the
   // scan (adStatus doesn't read it after), so a scanned episode keeps what was cached.
-  const transcript = segments.some((s) => s.kind === 'ad-scan')
-    ? ((await cacheGet<AdInfo>(account.id, adInfoKey(episodeId)))?.transcript ?? null)
-    : await getGeneratedTranscriptStatus(account, episodeId);
-  const info: AdInfo = { transcript, segments, adAudio, fetchedAt: Date.now() };
+  const info: AdInfo = { transcript: null, segments, adAudio, fetchedAt: Date.now() };
+  const cached = await cacheGet<AdInfo>(account.id, adInfoKey(episodeId));
+  if (isScanned(info)) info.transcript = cached?.transcript ?? null;
+  else {
+    info.transcript = await getGeneratedTranscriptStatus(account, episodeId);
+    if (info.transcript === 'complete') {
+      info.search = (await getAdSearch(account, episodeId).catch(() => null)) ?? (cached?.search === 'done' ? 'done' : null);
+    }
+  }
   await cacheSet(account.id, adInfoKey(episodeId), info);
   const download = await getDownload(account.id, episodeId);
   const stamped = download && stampDownload(download, info);

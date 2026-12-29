@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Account, DownloadEntry, Episode } from './types';
 
-vi.mock('./api', () => ({ getGeneratedTranscriptStatus: vi.fn(), getSkipSegments: vi.fn() }));
+vi.mock('./api', () => ({ getAdSearch: vi.fn(), getGeneratedTranscriptStatus: vi.fn(), getSkipSegments: vi.fn() }));
 vi.mock('./db', () => ({ cacheGet: vi.fn(), cacheSet: vi.fn(async () => {}), getDownload: vi.fn(), putDownloadEntry: vi.fn(async () => {}) }));
 
-import { getGeneratedTranscriptStatus, getSkipSegments } from './api';
+import { getAdSearch, getGeneratedTranscriptStatus, getSkipSegments } from './api';
 import { cacheGet, cacheSet, getDownload, putDownloadEntry } from './db';
 import { adInfoKey, loadAdInfo, refreshAdInfo } from './adInfo';
 
@@ -30,7 +30,7 @@ describe('refreshAdInfo', () => {
     const info = await refreshAdInfo(account, 7);
 
     expect(adInfoKey(7)).toBe('adinfo:7');
-    expect(info).toMatchObject({ transcript: 'complete', adAudio: match });
+    expect(info).toMatchObject({ adAudio: match });
     expect(info.segments).toHaveLength(1);
     expect(info.fetchedAt).toBeGreaterThan(0);
     expect(cacheSet).toHaveBeenCalledWith('a', 'adinfo:7', info);
@@ -56,6 +56,31 @@ describe('refreshAdInfo', () => {
     vi.mocked(getGeneratedTranscriptStatus).mockResolvedValue('running');
     expect((await refreshAdInfo(account, 7)).transcript).toBe('running');
     expect(getGeneratedTranscriptStatus).toHaveBeenCalledWith(account, 7);
+  });
+
+  it('asks how the search went only for a transcribed episode without ads', async () => {
+    vi.mocked(getSkipSegments).mockResolvedValue({ segments: [], adAudio: null });
+    vi.mocked(getGeneratedTranscriptStatus).mockResolvedValue('running');
+    await refreshAdInfo(account, 7);
+    expect(getAdSearch).not.toHaveBeenCalled();
+    vi.mocked(getGeneratedTranscriptStatus).mockResolvedValue('complete');
+    vi.mocked(getAdSearch).mockResolvedValue('running');
+    expect((await refreshAdInfo(account, 7)).search).toBe('running');
+  });
+
+  it('remembers a finished search once the server has forgotten the task', async () => {
+    vi.mocked(getSkipSegments).mockResolvedValue({ segments: [], adAudio: null });
+    vi.mocked(getGeneratedTranscriptStatus).mockResolvedValue('complete');
+    vi.mocked(getAdSearch).mockResolvedValue(null);
+    vi.mocked(cacheGet).mockResolvedValue({ transcript: 'complete', segments: [], adAudio: null, search: 'done', fetchedAt: 1 });
+    expect((await refreshAdInfo(account, 7)).search).toBe('done');
+  });
+
+  it('still reports the rest when the task list fails', async () => {
+    vi.mocked(getSkipSegments).mockResolvedValue({ segments: [], adAudio: null });
+    vi.mocked(getGeneratedTranscriptStatus).mockResolvedValue('complete');
+    vi.mocked(getAdSearch).mockRejectedValue(new Error('404'));
+    expect(await refreshAdInfo(account, 7)).toMatchObject({ transcript: 'complete', search: null });
   });
 
   it('leaves a download that needs no stamp alone', async () => {

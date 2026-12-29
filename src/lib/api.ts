@@ -468,6 +468,30 @@ export async function requestServerDownload(account: Account, episodeId: number)
   });
 }
 
+/** Ask the server to find the episode's ads: it downloads and transcribes the episode first when
+ * needed. `force` searches again after a finished search. */
+export async function requestAdDetection(account: Account, episodeId: number, force = false): Promise<void> {
+  await request(account, '/api/data/detect_ads', {
+    method: 'POST',
+    body: JSON.stringify({ episode_id: episodeId, user_id: account.userId, force, download_first: true }),
+  });
+}
+
+export type AdSearch = 'running' | 'done';
+
+/** How the episode's ad search is going, from the user's tasks (kept for a week). PinePods doesn't
+ * mark an episode without ads as searched, and names the episode only on finished tasks, so
+ * 'running' can be about another episode. */
+export async function getAdSearch(account: Account, episodeId: number): Promise<AdSearch | null> {
+  const tasks = await request<{ task_type: string; status: string; result: { episode_id?: number } | null }[]>(
+    account,
+    `/api/tasks/user/${account.userId}`,
+  );
+  const searches = tasks.filter((t) => t.task_type === 'detect_ads');
+  if (searches.some((t) => t.status === 'SUCCESS' && t.result?.episode_id === episodeId)) return 'done';
+  return searches.some((t) => t.status === 'PENDING' || t.status === 'DOWNLOADING') ? 'running' : null;
+}
+
 export async function getEpisodeMetadata(account: Account, episodeId: number): Promise<Episode> {
   const body = await request<{ episode: Record<string, unknown> }>(
     account,

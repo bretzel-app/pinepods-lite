@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DownloadEntry, Episode } from './types';
-import { adRanges, adStatus, adStatusLabel, isScanned, skipsFor, sourceUri, stampDownload, type AdInfo } from './adSkips';
+import { adRanges, adSearchLabel, adStatus, adStatusLabel, isScanned, skipsFor, sourceUri, stampDownload, type AdInfo } from './adSkips';
 import type { AdAudio, SkipSegment, TranscriptStatus } from './api';
 
 const seg = (kind: string, start: number, end: number, status: string | null): SkipSegment => ({ kind, start, end, status });
@@ -100,7 +100,10 @@ describe('adStatus', () => {
     ['no transcript', { saved: true, downloaded: true }, info([], null, null), server, undefined, 'waiting'],
     ['running', { saved: true, downloaded: true }, info([], null, 'running'), server, undefined, 'transcribing'],
     ['failed', { saved: true, downloaded: true }, info([], null, 'failed'), server, undefined, 'transcription_failed'],
-    ['complete, not scanned', { saved: true, downloaded: true }, info([], null, 'complete'), server, undefined, 'finding_ads'],
+    ['complete, search running', { saved: true, downloaded: true }, { ...info([], null, 'complete'), search: 'running' }, server, undefined, 'finding_ads'],
+    ['complete, search done', { saved: true, downloaded: true }, { ...info([], null, 'complete'), search: 'done' }, server, undefined, 'no_ads'],
+    ['complete, no search known', { saved: true, downloaded: true }, info([], null, 'complete'), server, undefined, 'not_searched'],
+    ['ads without a scan marker', { saved: true, downloaded: true }, info([seg('ad', 10, 40, 'active')], { analyzedFingerprint: 'f', download: 'match' }), server, undefined, 'skipping'],
     ['scanned, no ads', { saved: true, downloaded: true }, info([seg('ad-scan', 0, 0, null)]), server, undefined, 'no_ads'],
     ['expired', { saved: true, downloaded: false }, info([seg('ad-scan', 0, 0, null), seg('ad', 10, 40, 'active')], { analyzedFingerprint: 'f', download: 'none' }), publisher, undefined, 'expired'],
     ['other copy', { saved: true, downloaded: true }, info([seg('ad-scan', 0, 0, null), seg('ad', 10, 40, 'active')], { analyzedFingerprint: 'f', download: 'mismatch' }), server, undefined, 'other_copy'],
@@ -136,5 +139,25 @@ describe('adStatusLabel', () => {
     expect(adStatusLabel({ kind: 'other_copy' }, false)).toBe('Ads found on a different copy — delete the download and download it again');
     expect(adStatusLabel({ kind: 'downloading' }, false)).toBe('Downloading to server');
     expect(adStatusLabel({ kind: 'no_ads' }, true)).toBe('No ads');
+  });
+});
+
+describe('adSearchLabel', () => {
+  it.each([
+    ['downloading', null],
+    ['transcribing', null],
+    ['waiting', 'Find ads'],
+    ['transcription_failed', 'Find ads'],
+    ['finding_ads', null],
+    ['not_searched', 'Find ads'],
+    ['no_ads', 'Find ads again'],
+    ['other_copy', 'Find ads again'],
+    ['expired', 'Find ads again'],
+  ] as const)('%s -> %s', (kind, label) => {
+    expect(adSearchLabel({ kind })).toBe(label);
+  });
+
+  it('offers another search when ads are skipped', () => {
+    expect(adSearchLabel({ kind: 'skipping', count: 3, seconds: 240 })).toBe('Find ads again');
   });
 });
